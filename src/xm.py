@@ -8,11 +8,12 @@ from pathlib import Path
 import pandas as pd
 
 from config.tecnologias import (
-    CURVAS_EMBALSE, METRICAS, REGLAS, TECNOLOGIAS, UNIDAD_CAPACIDAD,
+    EMBALSES_SIN, METRICAS, REGLAS, TECNOLOGIAS, UNIDAD_CAPACIDAD,
 )
 
 log = logging.getLogger(__name__)
 RAIZ = Path(__file__).resolve().parent.parent
+SIMEM_RESERVAS = "c51127"   # CONFIRMADO: notebook oficial de aportes y reservas
 _api = None
 
 
@@ -241,58 +242,83 @@ def _intensidad_xm(inicio, fin, gen_hora):
 
 # --- embalses -------------------------------------------------------------------
 def nivel_embalse(inicio, fin):
+    """
+    % de volumen útil del embalse agregado del SIN.
+    1) SINERGOX PorcVoluUtilDiar/Sistema. 2) Si viene vacío (XM migró la hidrología a
+    SIMEM), SIMEM dataset c51127: suma VolumenUtilDiarioEnergia / suma CapacidadUtilEnergia.
+    """
     df = _opcional("nivel_embalse", inicio, fin)
-    if df.empty:
+    if not df.empty:
+        out = pd.DataFrame({"fecha": _fecha(df), "nivel_pct": _valor_diario(df)})
+        out = out.groupby("fecha", as_index=False)["nivel_pct"].mean().dropna()
+        if not out.empty:
+            if out["nivel_pct"].max() <= 1.5:   # viene como fracción
+                out["nivel_pct"] *= 100
+            return out
+    try:
+        out = _nivel_embalses_sin(inicio, fin)
+        if not out.empty:
+            return out
+    except Exception as e:  # noqa: BLE001
+        log.warning("Nivel desde embalses-sin no disponible: %s", e)
+    try:
+        return _nivel_simem(inicio, fin)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Nivel de embalse desde SIMEM no disponible: %s", e)
         return pd.DataFrame(columns=["fecha", "nivel_pct"])
-    out = pd.DataFrame({"fecha": _fecha(df), "nivel_pct": _valor_diario(df)})
-    out = out.groupby("fecha", as_index=False)["nivel_pct"].mean()
-    if out["nivel_pct"].max() <= 1.5:   # viene como fracción
-        out["nivel_pct"] *= 100
-    return out
 
 
-def _curva_simem(cfg, inicio, fin):
-    from pydataxm import pydatasimem as ps
-    if cfg.get("cod_variable"):
-        df = ps.VariableSIMEM(cfg["cod_variable"], str(inicio), str(fin)).get_data().reset_index()
-    else:
-        df = ps.ReadSIMEM(cfg["dataset_id"], str(inicio), str(fin)).main()
-    col_f = next(c for c in df.columns if c.lower() in ("fecha", "fechahora", "date"))
-    col_v = cfg.get("columna_valor") or next(
-        c for c in df.columns if pd.api.types.is_numeric_dtype(df[c]))
-    out = pd.DataFrame({"fecha": pd.to_datetime(df[col_f]).dt.date,
-                        "v": pd.to_numeric(df[col_v], errors="coerce")})
-    out = out.groupby("fecha")["v"].mean()
-    return out * 100 if out.max() <= 1.5 else out
+def _nivel_simem(inicio, fin):
+    from pydataxm.pydatasimem import ReadSIMEM
+    df = reintentar(lambda: ReadSIMEM(SIMEM_RESERVAS, str(inicio), str(fin)).main())
+    if df is None or df.empty:
+        log.warning("SIMEM %s sin datos entre %s y %s", SIMEM_RESERVAS, inicio, fin)
+        return pd.DataFrame(columns=["fecha", "nivel_pct"])
+    # Se quitan filas agregadas para no contar doble
+    emb = df["CodigoEmbalse"].astype(str).map(norm)
+    df = df[~emb.str.contains("AGREG|TOTAL|^SIN$", regex=True)].copy()
+    for c in ("VolumenUtilDiarioEnergia", "CapacidadUtilEnergia"):
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    df["fecha"] = pd.to_datetime(df["Fecha"]).dt.date
+    # Si hay varias versiones publicadas del mismo día, se usa la más reciente
+    if "FechaPublicacion" in df.columns:
+        df = df.sort_values("FechaPublicacion").drop_duplicates(["fecha", "CodigoEmbalse"], keep="last")
+    g = df.groupby("fecha")[["VolumenUtilDiarioEnergia", "CapacidadUtilEnergia"]].sum()
+    out = (g["VolumenUtilDiarioEnergia"] / g["CapacidadUtilEnergia"] * 100).rename("nivel_pct")
+    log.info("Nivel de embalse tomado de SIMEM (%d días)", out.notna().sum())
+    return out.dropna().reset_index()
+
+
+def _nivel_embalses_sin(inicio, fin):
+    df = pd.read_csv(EMBALSES_SIN["sistema_diario"], parse_dates=["fecha"])
+    df["fecha"] = df["fecha"].dt.date
+    df = df[(df["fecha"] >= inicio) & (df["fecha"] <= fin)]
+    log.info("Nivel de embalse tomado de embalses-sin (%d días)", len(df))
+    return df.rename(columns={"pct_util": "nivel_pct"})[["fecha", "nivel_pct"]]
 
 
 def curvas_embalse(inicio, fin):
-    """NEP y NPV (% del volumen útil). Primero SIMEM; si no está configurado, el CSV de respaldo."""
-    series = {}
-    for nombre, cfg in CURVAS_EMBALSE.items():
-        if cfg.get("cod_variable") or cfg.get("dataset_id"):
-            try:
-                series[nombre] = _curva_simem(cfg, inicio, fin)
-                continue
-            except Exception as e:  # noqa: BLE001
-                log.warning("Curva %s desde SIMEM falló: %s", nombre.upper(), e)
-    faltan = [n for n in CURVAS_EMBALSE if n not in series]
+    """NEP y NPV del SIN (% del volumen útil), un valor por mes que se aplica a cada día."""
+    dias = pd.date_range(inicio, fin)
+    try:
+        ref = pd.read_csv(EMBALSES_SIN["referencia_nep_npv"])
+        ref = ref[ref["tipo"] == "sistema"].set_index("mes")
+        if ref.empty:
+            raise RuntimeError("sin filas tipo 'sistema'")
+        return pd.DataFrame({"fecha": dias.date,
+                             "nep_pct": dias.month.map(ref["nep_pct"]).astype(float),
+                             "npv_pct": dias.month.map(ref["npv_pct"]).astype(float)})
+    except Exception as e:  # noqa: BLE001
+        log.warning("NEP/NPV desde embalses-sin no disponibles (%s); se usa config/curvas_embalse.csv", e)
     respaldo = RAIZ / "config" / "curvas_embalse.csv"
-    if faltan and respaldo.exists():
-        csv = pd.read_csv(respaldo, parse_dates=["fecha"]).dropna(how="all", subset=faltan)
-        if not csv.empty:
-            # Valores mensuales (o por fecha) que se extienden a cada día
-            dias = pd.date_range(inicio, fin)
-            csv = csv.set_index("fecha").sort_index().reindex(
-                csv.set_index("fecha").index.union(dias)).ffill().reindex(dias)
-            for n in faltan:
-                if n in csv:
-                    series[n] = csv[n].set_axis(dias.date)
-    if not series:
+    if not respaldo.exists():
         return pd.DataFrame(columns=["fecha", "nep_pct", "npv_pct"])
-    df = pd.DataFrame(series)
-    df.index.name = "fecha"
-    return df.rename(columns={"nep": "nep_pct", "npv": "npv_pct"}).reset_index()
+    csv = pd.read_csv(respaldo, parse_dates=["fecha"]).dropna(how="all", subset=["nep", "npv"])
+    if csv.empty:
+        return pd.DataFrame(columns=["fecha", "nep_pct", "npv_pct"])
+    csv = csv.set_index("fecha").sort_index()
+    csv = csv.reindex(csv.index.union(dias)).ffill().reindex(dias)
+    return pd.DataFrame({"fecha": dias.date, "nep_pct": csv["nep"].values, "npv_pct": csv["npv"].values})
 
 
 def embalse(inicio, fin):
