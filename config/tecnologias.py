@@ -51,7 +51,7 @@ METRICAS = {
     "listado": {"metric_id": "ListadoRecursos", "entity": "Sistema", "estado": "CONFIRMADO"},
     "generacion": {"metric_id": "Gene", "entity": "Recurso", "estado": "CONFIRMADO",
                    "obligatoria": True},
-    "capacidad": {"metric_id": "CapEfecNeta", "entity": "Recurso", "estado": "PLAUSIBLE",
+    "capacidad": {"metric_id": "CapEfecNeta", "entity": "Recurso", "estado": "CONFIRMADO",
                   "obligatoria": False},
     # Emisiones en masa: una fila por planta y combustible (Values_Name = recurso,
     # Values_code = combustible), toneladas. Ojo: EmisionesCO2Eq/Recurso NO es masa,
@@ -71,7 +71,7 @@ METRICAS = {
 # Unidades. XM no documenta la unidad de todas las métricas en el listado; con "auto"
 # el código la deduce por magnitud (ver src/xm.py) y lo deja escrito en el log.
 # Cuando verificar_fuentes.py confirme la unidad real, se puede fijar aquí.
-UNIDAD_CAPACIDAD = "auto"      # "kW" o "MW"
+UNIDAD_CAPACIDAD = "kW"        # confirmado: CapEfecNeta viene en kW (19900 = 19,9 MW)
 # Las emisiones (EmisionesCO2/CH4/N2O por RecursoComb) vienen en toneladas del gas.
 
 # --- Curvas NEP y NPV del embalse ---------------------------------------------
