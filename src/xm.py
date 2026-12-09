@@ -55,7 +55,15 @@ def clasificar(fuente, tipo=None):
 def pedir(clave, inicio, fin):
     m = METRICAS[clave]
     df = reintentar(api().request_data, m["metric_id"], m["entity"], inicio, fin)
-    return df if df is not None else pd.DataFrame()
+    return numerico(df) if df is not None else pd.DataFrame()
+
+
+def numerico(df):
+    """XM a veces entrega los valores como texto: se convierten a número."""
+    for c in df.columns:
+        if c.startswith("Values_Hour") or c == "Values_Value":
+            df[c] = pd.to_numeric(df[c], errors="coerce")
+    return df
 
 
 def _codigo(df):
