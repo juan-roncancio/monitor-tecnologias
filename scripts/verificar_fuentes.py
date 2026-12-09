@@ -36,7 +36,7 @@ def main():
             ok = ok and not m.get("obligatoria", False)
             continue
         try:
-            df = api.request_data(m["metric_id"], m["entity"], dia, dia)
+            df = xm.numerico(api.request_data(m["metric_id"], m["entity"], dia, dia))
             print(f"     {len(df)} filas. Columnas: {list(df.columns)[:10]}")
             horas = [c for c in df.columns if c.startswith("Values_Hour")]
             if horas:
