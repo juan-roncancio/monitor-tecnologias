@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ver un Excel</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<style>
+ body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f5f6f8;color:#1d1d1f}
+ main{max-width:1150px;margin:0 auto;padding:16px}
+ h1{font-size:1.4rem;margin:8px 0 4px} h2{font-size:1.05rem;margin:22px 0 8px}
+ .sub{color:#666;margin-bottom:16px} a{color:#1C75BC}
+ .zona{display:block;margin-bottom:8px;background:#fff;border:2px dashed #bbb;border-radius:12px;padding:28px;text-align:center;cursor:pointer}
+ .zona.sobre{border-color:#1C75BC;background:#eef5fc}
+ .card{background:#fff;border-radius:10px;padding:8px;margin-bottom:16px;box-shadow:0 1px 2px #0001;overflow-x:auto}
+ .nota{color:#666;font-size:.8rem;padding:4px 8px} .error{color:#b00020}
+ table{border-collapse:collapse;width:100%;font-size:.85rem}
+ th,td{padding:6px 8px;border-bottom:1px solid #eee;text-align:left;white-space:nowrap}
+</style></head><body><main>
+<h1>Ver un Excel antes de publicarlo</h1>
+<div class="sub">El archivo se lee en tu navegador: no se sube ni se guarda en ningún lado.
+Para publicarlo, súbelo a la carpeta <code>excel/</code> del repositorio.
+· <a href="index.html">Volver al reporte</a></div>
+<label class="zona" id="zona">
+  <input type="file" id="archivo" accept=".xlsx,.xls" hidden>
+  <strong>Haz clic o arrastra aquí un Excel</strong><br>
+  <span class="nota">Debe seguir la plantilla: cada hoja es una gráfica, columna A = eje, demás columnas = series.</span>
+</label>
+<div id="salida"></div>
+<script>
+const COLOR_TEC = {HIDRO:"#1C75BC",SOLAR:"#FFC843",VIENTO:"#92278F",CARBON:"#333333",GAS:"#EF4136",
+  BIOMASA:"#47B978",LIQUIDOS:"#F7941D",OTROS:"#00A79D"};
+const PALETA = ["#1C75BC","#EF4136","#47B978","#F7941D","#92278F","#00A79D","#FFC843","#333333","#8C6D31","#6B6ECF"];
+const IGNORAR = new Set(["LEEME","CONFIG","INSTRUCCIONES"]);
+const norm = s => String(s ?? "").normalize("NFKD").replace(/[̀-ͯ]/g,"").toUpperCase().trim();
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function filas(hoja){ return XLSX.utils.sheet_to_json(hoja,{header:1,defval:null,raw:true})
+  .filter(f => f.some(v => v !== null && v !== "")); }
+
+function leerConfig(libro){
+  const nombre = libro.SheetNames.find(n => norm(n) === "CONFIG");
+  if(!nombre) return {};
+  const f = filas(libro.Sheets[nombre]); if(!f.length) return {};
+  const cab = f[0].map(c => norm(c).toLowerCase()); const out = {};
+  for(const r of f.slice(1)){ const o = {}; cab.forEach((c,i)=>o[c]=r[i]);
+    if(o.hoja) out[String(o.hoja).trim()] = o; }
+  return out;
+}
+
+function colores(series, cfg){
+  const propios = String(cfg.colores || "").split(",").map(s=>s.trim()).filter(Boolean); let j = 0;
+  return series.map((s,i) => /^#[0-9a-f]{6}$/i.test(propios[i]||"") ? propios[i]
+    : COLOR_TEC[norm(s)] || PALETA[(j++) % PALETA.length]);
+}
+
+function dibujar(div, f, cfg){
+  const tipo = String(cfg.tipo || "linea").toLowerCase().trim();
+  const cab = f[0].map(c => String(c ?? "").trim()); const datos = f.slice(1);
+  const series = cab.slice(1); const col = colores(series, cfg); const x = datos.map(r => r[0]);
+  if(tipo === "tabla"){
+    div.innerHTML = "<table><thead><tr>" + cab.map(c=>`<th>${esc(c)}</th>`).join("") + "</tr></thead><tbody>" +
+      datos.map(r=>"<tr>"+cab.map((_,i)=>`<td>${esc(r[i])}</td>`).join("")+"</tr>").join("") + "</tbody></table>";
+    return;
+  }
+  let trazas;
+  if(tipo === "torta"){
+    const ult = datos[datos.length-1];
+    trazas = [{type:"pie", labels:series, values:series.map((_,i)=>ult[i+1]), hole:.45, sort:false, marker:{colors:col}}];
+  } else {
+    trazas = series.map((s,i) => {
+      const y = datos.map(r => r[i+1]);
+      if(tipo.startsWith("barras")) return {type:"bar", x, y, name:s, marker:{color:col[i]}};
+      if(tipo === "area") return {type:"scatter", x, y, name:s, stackgroup:"a", line:{color:col[i],width:.5}};
+      return {type:"scatter", mode:"lines+markers", x, y, name:s, line:{color:col[i]}};
+    });
+  }
+  const titulo = (cfg.titulo || cfg._hoja.replace(/_/g," ")) + (cfg.unidad ? ` (${cfg.unidad})` : "");
+  Plotly.newPlot(div, trazas, {title:{text:titulo}, paper_bgcolor:"#fff", plot_bgcolor:"#fff", height:420, hovermode:"x unified",
+    barmode: tipo === "barras_apiladas" ? "stack" : "group", margin:{l:50,r:10,t:50,b:40},
+    legend:{orientation:"h", y:-0.2}, yaxis:{title:{text:cfg.unidad || ""}, gridcolor:"#eee"},
+    xaxis:{title:{text:cab[0]}, gridcolor:"#eee"}},
+    {displayModeBar:false, responsive:true});
+}
+
+function procesar(buf, nombre){
+  const salida = document.getElementById("salida"); salida.innerHTML = "";
+  let libro;
+  try { libro = XLSX.read(buf, {type:"array", cellDates:true}); }
+  catch(e){ salida.innerHTML = `<p class="error">No se pudo leer el archivo: ${esc(e.message)}</p>`; return; }
+  const cfg = leerConfig(libro);
+  salida.insertAdjacentHTML("beforeend", `<h2>${esc(nombre)}</h2>`);
+  let n = 0;
+  for(const hoja of libro.SheetNames){
+    if(IGNORAR.has(norm(hoja)) || hoja.startsWith("_")) continue;
+    const f = filas(libro.Sheets[hoja]);
+    const card = document.createElement("div"); card.className = "card"; salida.appendChild(card);
+    if(f.length < 2 || f[0].length < 2){
+      card.innerHTML = `<p class="error">Hoja "${esc(hoja)}": necesita encabezados en la fila 1, el eje en la columna A y al menos una serie.</p>`;
+      continue;
+    }
+    const c = Object.assign({_hoja:hoja}, cfg[hoja] || {});
+    const div = document.createElement("div"); card.appendChild(div); dibujar(div, f, c);
+    if(c.nota) card.insertAdjacentHTML("beforeend", `<div class="nota">${esc(c.nota)}</div>`);
+    n++;
+  }
+  if(!n) salida.insertAdjacentHTML("beforeend", `<p class="error">No encontré hojas de datos.</p>`);
+}
+
+const zona = document.getElementById("zona"), input = document.getElementById("archivo");
+input.addEventListener("change", () => { const a = input.files[0]; if(a) a.arrayBuffer().then(b => procesar(b, a.name)); });
+zona.addEventListener("dragover", e => { e.preventDefault(); zona.classList.add("sobre"); });
+zona.addEventListener("dragleave", () => zona.classList.remove("sobre"));
+zona.addEventListener("drop", e => { e.preventDefault(); zona.classList.remove("sobre");
+  const a = e.dataTransfer.files[0]; if(a) a.arrayBuffer().then(b => procesar(b, a.name)); });
+</script>
+</main></body></html>
