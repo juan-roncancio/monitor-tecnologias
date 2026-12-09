@@ -74,17 +74,16 @@ METRICAS = {
 UNIDAD_CAPACIDAD = "kW"        # confirmado: CapEfecNeta viene en kW (19900 = 19,9 MW)
 # Las emisiones (EmisionesCO2/CH4/N2O por RecursoComb) vienen en toneladas del gas.
 
-# --- Curvas NEP y NPV del embalse ---------------------------------------------
-# XM las publica en SIMEM. Pon aquí el código de variable SIMEM (VariableSIMEM) o el
-# dataset_id cuando lo confirmes con scripts/verificar_fuentes.py, que busca en el
-# catálogo los nombres que contengan estas palabras.
-CURVAS_EMBALSE = {
-    "nep": {"cod_variable": None, "dataset_id": None, "columna_valor": None,
-            "buscar": ["NEP", "ENFICC PROBABIL"]},
-    "npv": {"cod_variable": None, "dataset_id": None, "columna_valor": None,
-            "buscar": ["NPV", "PROBABILIDAD DE VERTIMIENTO", "VERTIMIENTO"]},
+# --- Embalse: igual que el proyecto embalses-sin -------------------------------
+# Nivel = PorcVoluUtilDiar/Sistema de XM (volumen útil como % de la capacidad útil).
+# NEP y NPV = curvas mensuales declaradas en PARATEC, promediadas para el SIN ponderando
+# por la energía útil de cada embalse. Ese cálculo ya lo hace embalses-sin; aquí se leen
+# sus resultados publicados para que las dos páginas muestren exactamente lo mismo.
+EMBALSES_SIN = {
+    "referencia_nep_npv": "https://raw.githubusercontent.com/jsroncancio/embalses-sin/main/data/processed/xm_referencia_nep_npv.csv",
+    "sistema_diario": "https://raw.githubusercontent.com/jsroncancio/embalses-sin/main/data/processed/xm_sistema_diario.csv",
 }
-# Respaldo si aún no se han configurado: config/curvas_embalse.csv (fecha, nep, npv).
+# Respaldo manual si no se puede leer embalses-sin: config/curvas_embalse.csv (fecha, nep, npv).
 
 DIAS_VENTANA_DIARIA = 7
 DIAS_TENDENCIA = 90
