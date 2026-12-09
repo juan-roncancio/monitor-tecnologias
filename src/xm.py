@@ -61,14 +61,17 @@ def pedir(clave, inicio, fin):
 def numerico(df):
     """XM a veces entrega los valores como texto: se convierten a número."""
     for c in df.columns:
-        if c.startswith("Values_Hour") or c == "Values_Value":
+        if c.startswith("Values_Hour") or c in ("Values_Value", "Value"):
             df[c] = pd.to_numeric(df[c], errors="coerce")
     return df
 
 
 def _codigo(df):
-    col = "Values_code" if "Values_code" in df.columns else "Values_Code"
-    return df[col].astype(str).str.strip()
+    # Horarias: Values_code. Diarias (CapEfecNeta, PorcVoluUtilDiar): Code. Listas: Values_Code.
+    for col in ("Values_code", "Values_Code", "Code", "code"):
+        if col in df.columns:
+            return df[col].astype(str).str.strip()
+    raise RuntimeError(f"No encuentro columna de código en {list(df.columns)}")
 
 
 def _horas(df):
@@ -80,9 +83,10 @@ def _horas(df):
 
 def _valor_diario(df):
     """Columna de valor de una métrica diaria (normalmente Values_Value)."""
-    if "Values_Value" in df.columns:
-        return pd.to_numeric(df["Values_Value"], errors="coerce")
-    excluir = {"Values_code", "Values_Code", "Id", "Date"}
+    for col in ("Values_Value", "Value"):
+        if col in df.columns:
+            return pd.to_numeric(df[col], errors="coerce")
+    excluir = {"Values_code", "Values_Code", "Code", "code", "Id", "Date"}
     num = [c for c in df.columns if c not in excluir
            and pd.api.types.is_numeric_dtype(df[c])]
     if not num:
