@@ -243,11 +243,13 @@ PLANTILLA = """<!doctype html>
 <th class="n">Emisiones t CO2e</th></tr></thead>
 <tbody>{filas}</tbody></table></div>
 <div class="dos"><div class="card">{torta_gen}</div><div class="card">{torta_cap}</div></div>
+<!--
 <h2>Tendencia</h2>
 <div class="card">{tendencia}</div>
 <div class="dos"><div class="card">{fp}</div><div class="card">{intensidad}</div></div>
 <h2>Embalses</h2>
 <div class="card">{embalse}</div>
+-->
 {excel}
 <footer>Generado {generado}. Tabla del día en <a href="datos/tecnologias_{fecha}.csv">CSV</a>;
 histórico en data/ (Parquet por año).</footer>
